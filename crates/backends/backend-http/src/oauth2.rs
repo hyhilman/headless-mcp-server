@@ -645,14 +645,14 @@ impl OAuth2TokenManager {
                 .unwrap_or_default()
         };
 
-        // Build auth URL — only include scope if configured
-        let mut auth_url = format!(
-            "{}?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256",
-            auth_endpoint, client_id, redirect_uri, code_challenge
+        let auth_url = build_auth_url(
+            &auth_endpoint,
+            &client_id,
+            &redirect_uri,
+            &code_challenge,
+            &scopes,
+            &self.config.auth_params,
         );
-        if !scopes.is_empty() {
-            auth_url.push_str(&format!("&scope={scopes}"));
-        }
 
         tracing::info!(%backend_id, %auth_url, "opening browser for OAuth2 authorization");
 
@@ -698,17 +698,22 @@ impl OAuth2TokenManager {
                 })?
         };
 
-        // Step 3: Exchange code for token
+        // Step 3: Exchange code for token. A confidential client (Google: every
+        // client) must send its secret here too (client_secret_post).
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id.as_str()),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("code_verifier", code_verifier.as_str()),
+        ];
+        if let Some(secret) = self.config.client_secret.as_deref().filter(|s| !s.is_empty()) {
+            form.push(("client_secret", secret));
+        }
         let response = self
             .client
             .post(token_endpoint)
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", client_id.as_str()),
-                ("code", &code),
-                ("redirect_uri", &redirect_uri),
-                ("code_verifier", &code_verifier),
-            ])
+            .form(&form)
             .send()
             .await
             .map_err(|e| BackendError::new(
@@ -967,6 +972,51 @@ async fn receive_callback(port: u16) -> Result<String, BackendError> {
     Ok(code)
 }
 
+/// Build the authorization URL. Every value is percent-encoded: scopes are
+/// space-separated and Google's are URLs, so a raw value breaks the query.
+/// `extra` adds provider-specific parameters (Google: access_type, prompt).
+fn build_auth_url(
+    auth_endpoint: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    code_challenge: &str,
+    scopes: &str,
+    extra: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let mut params: Vec<(&str, &str)> = vec![
+        ("response_type", "code"),
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("code_challenge", code_challenge),
+        ("code_challenge_method", "S256"),
+    ];
+    if !scopes.is_empty() {
+        params.push(("scope", scopes));
+    }
+    for (k, v) in extra {
+        params.push((k.as_str(), v.as_str()));
+    }
+    let query: Vec<String> = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", percent_encode(k), percent_encode(v)))
+        .collect();
+    let sep = if auth_endpoint.contains('?') { '&' } else { '?' };
+    format!("{auth_endpoint}{sep}{}", query.join("&"))
+}
+
+/// Percent-encode a query value: everything but RFC 3986 unreserved characters.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// Simple percent-decoding for URL-encoded query parameters.
 fn percent_decode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -1000,6 +1050,7 @@ mod tests {
             scopes: None,
             grant_type: "authorization_code".into(),
             callback_port: 9798,
+            auth_params: Default::default(),
         }
     }
 
@@ -1072,5 +1123,48 @@ mod tests {
         mgr.cache_token_response(&body, "test").await.unwrap();
 
         assert_eq!(mgr.current_refresh_token().as_deref(), Some("new-refresh"));
+    }
+
+    #[test]
+    fn auth_url_encodes_scopes_and_adds_extra_params() {
+        let mut extra = std::collections::BTreeMap::new();
+        extra.insert("access_type".to_string(), "offline".to_string());
+        extra.insert("prompt".to_string(), "consent".to_string());
+        let url = build_auth_url(
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "123.apps.googleusercontent.com",
+            "http://localhost:9794/callback",
+            "chal",
+            "https://www.googleapis.com/auth/gmail.readonly openid",
+            &extra,
+        );
+        assert_eq!(
+            url,
+            "https://accounts.google.com/o/oauth2/v2/auth?response_type=code\
+             &client_id=123.apps.googleusercontent.com\
+             &redirect_uri=http%3A%2F%2Flocalhost%3A9794%2Fcallback\
+             &code_challenge=chal&code_challenge_method=S256\
+             &scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.readonly%20openid\
+             &access_type=offline&prompt=consent"
+        );
+    }
+
+    #[test]
+    fn auth_url_without_scope_or_extra_keeps_the_old_shape() {
+        let url = build_auth_url(
+            "https://slack.com/oauth/v2_user/authorize",
+            "1601185624273.8899143856786",
+            "http://localhost:3118/callback",
+            "chal",
+            "",
+            &Default::default(),
+        );
+        assert_eq!(
+            url,
+            "https://slack.com/oauth/v2_user/authorize?response_type=code\
+             &client_id=1601185624273.8899143856786\
+             &redirect_uri=http%3A%2F%2Flocalhost%3A3118%2Fcallback\
+             &code_challenge=chal&code_challenge_method=S256"
+        );
     }
 }

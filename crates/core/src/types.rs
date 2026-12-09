@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// How a backend is defined before it's connected.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +119,11 @@ pub struct OAuth2Config {
     /// Callback port for the local OAuth2 redirect server (default: 9798).
     #[serde(default = "default_callback_port")]
     pub callback_port: u16,
+    /// Extra query parameters for the authorization URL, e.g. Google's
+    /// `access_type = "offline"` and `prompt = "consent"` (without them Google
+    /// returns no refresh token).
+    #[serde(default)]
+    pub auth_params: BTreeMap<String, String>,
 }
 
 fn default_callback_port() -> u16 {
