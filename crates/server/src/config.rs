@@ -102,6 +102,8 @@ struct RawOAuth2Config {
     pub grant_type: String,
     #[serde(default = "default_callback_port")]
     pub callback_port: u16,
+    #[serde(default)]
+    pub auth_params: std::collections::BTreeMap<String, String>,
 }
 
 fn default_callback_port() -> u16 {
@@ -279,6 +281,7 @@ pub fn load_config(explicit: Option<&str>) -> Result<HubConfig, Box<dyn std::err
                     scopes: o.scopes.clone(),
                     grant_type: o.grant_type.clone(),
                     callback_port: o.callback_port,
+                    auth_params: o.auth_params.clone(),
                 });
                 BackendTransport::Http {
                     url,

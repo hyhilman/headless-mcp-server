@@ -2,7 +2,7 @@
 
 Aggregate multiple MCP servers behind one endpoint — or many.
 
-**Currently supports**: Slack (20 tools), Atlassian Jira+Confluence (31 tools), Notion (35 tools)
+**Currently supports**: Slack (20 tools), Atlassian Jira+Confluence (31 tools), Notion (35 tools), Gmail (30 tools, see `mcp/gmail.md`)
 
 ## Quick Start
 
