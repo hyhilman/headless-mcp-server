@@ -11,10 +11,11 @@ members = [
     "crates/backends/backend-stdio",
     "crates/backends/backend-http",
     "crates/server",
+    "crates/slackbot",
 ]
 
 [workspace.package]
-version = "0.0.16"
+version = "0.0.17"
 edition = "2021"
 license = "MIT"
 rust-version = "1.90"

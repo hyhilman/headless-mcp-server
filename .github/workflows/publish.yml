@@ -1,7 +1,8 @@
 name: Publish
 
-# Builds the binaries once, attaches them to a GitHub release, and packs the
-# Linux ones into a multi-arch image. Runs on a pushed tag, from release.yml
+# Builds the binaries once, attaches headless-mcp to a GitHub release, and packs
+# the Linux ones into two multi-arch images: headless-mcp-server (the hub) and
+# headless-mcp-slackbot (crates/slackbot, a Slack bot as a hub backend). Runs on a pushed tag, from release.yml
 # after it creates one, or by hand for an existing tag.
 
 on:
@@ -24,6 +25,7 @@ permissions: {}
 
 env:
   BIN: headless-mcp
+  SLACKBOT_BIN: slackbot-mcp
   VERSION: ${{ inputs.version || github.ref_name }}
 
 jobs:
@@ -54,7 +56,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
 
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }} --bin "$BIN"
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin "$BIN" --bin "$SLACKBOT_BIN"
 
       - name: Package
         run: |
@@ -67,7 +69,8 @@ jobs:
           (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
           if [ -n "${{ matrix.arch }}" ]; then
             mkdir -p "image/${{ matrix.arch }}"
-            cp "target/${{ matrix.target }}/release/$BIN" "image/${{ matrix.arch }}/"
+            cp "target/${{ matrix.target }}/release/$BIN" "target/${{ matrix.target }}/release/$SLACKBOT_BIN" \
+              "image/${{ matrix.arch }}/"
           fi
 
       - name: Upload archive
@@ -130,7 +133,7 @@ jobs:
           merge-multiple: true
 
       - name: Make binaries executable
-        run: chmod +x image/*/"$BIN"
+        run: chmod +x image/*/"$BIN" image/*/"$SLACKBOT_BIN"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -164,3 +167,23 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Extract slackbot image metadata
+        id: meta-slackbot
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/headless-mcp-slackbot
+          tags: |
+            type=semver,pattern={{version}},value=${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }}
+            type=raw,value=latest
+
+      - name: Build and push slackbot
+        uses: docker/build-push-action@v6
+        with:
+          context: image
+          file: Dockerfile.slackbot.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-slackbot.outputs.tags }}
+          labels: ${{ steps.meta-slackbot.outputs.labels }}
