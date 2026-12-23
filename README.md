@@ -121,6 +121,12 @@ curl -X POST http://localhost:9797/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
+## Slack bot backend
+
+`crates/slackbot` is `slackbot-mcp`: a Slack bot (Socket Mode) served as an MCP backend for the hub (send,
+update, respond, and mention/dm/interaction events). It ships as its own image,
+`ghcr.io/hyhilman/headless-mcp-slackbot`, from the same release. See [crates/slackbot/README.md](crates/slackbot/README.md).
+
 ## How it works
 
 ```

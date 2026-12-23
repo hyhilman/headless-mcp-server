@@ -1,0 +1,24 @@
+# Image for the prebuilt slackbot-mcp release binaries (see .github/workflows/publish.yml).
+# The build context holds <arch>/slackbot-mcp, one per TARGETARCH.
+
+FROM debian:bookworm-slim
+
+ARG TARGETARCH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home --shell /usr/sbin/nologin slackbot \
+    && mkdir -p /data \
+    && chown slackbot:slackbot /data
+
+COPY ${TARGETARCH}/slackbot-mcp /usr/local/bin/slackbot-mcp
+
+USER slackbot
+VOLUME ["/data"]
+
+# SLACK_BOT_TOKEN, SLACK_APP_TOKEN, SLACKBOT_MCP_TOKEN, SLACKBOT_OWNER: set at run time (see crates/slackbot/README.md).
+ENV SLACKBOT_DATA_DIR=/data
+
+ENTRYPOINT ["slackbot-mcp"]
+CMD ["serve", "--http", "127.0.0.1:8098"]
