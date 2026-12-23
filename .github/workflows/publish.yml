@@ -35,7 +35,9 @@ jobs:
     permissions:
       contents: read
     strategy:
-      fail-fast: true
+      # A missing macOS runner (GitHub capacity, 2026-12-23: "not acquired ... after multiple attempts") must
+      # not cancel or block the Linux builds and the images.
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, arch: amd64 }
@@ -88,8 +90,11 @@ jobs:
           path: image/
           if-no-files-found: error
 
+  # always(): publish what was built even when a macOS build was cancelled. A missing Linux binary still
+  # fails the image job at its download step; re-run by hand (workflow_dispatch) for a missing archive.
   release:
     needs: build
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -115,6 +120,7 @@ jobs:
 
   docker:
     needs: build
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
