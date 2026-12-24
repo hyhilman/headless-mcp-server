@@ -206,7 +206,7 @@ async fn run_serve(
             for (id, r) in &reg.connect_all().await {
                 if let Err(e) = r { tracing::warn!(%id, %label, %e, "connect failed"); }
             }
-            let session = Arc::new(McpSession::new(Arc::new(reg), Arc::new(TracingAuditLogger)));
+            let session = Arc::new(McpSession::shared(Arc::new(reg), Arc::new(TracingAuditLogger)));
             let token = hub_token.clone();
             tracing::info!(%label, %addr, "starting expose");
             handles.push(tokio::spawn(async move {
@@ -245,7 +245,11 @@ async fn run_serve(
     for (id, r) in &reg.connect_all().await {
         if let Err(e) = r { tracing::warn!(%id, %e, "connect failed"); }
     }
-    let session = Arc::new(McpSession::new(Arc::new(reg), Arc::new(TracingAuditLogger)));
+    let session = Arc::new(if http {
+        McpSession::shared(Arc::new(reg), Arc::new(TracingAuditLogger))
+    } else {
+        McpSession::new(Arc::new(reg), Arc::new(TracingAuditLogger))
+    });
     if http {
         let token = cfg.auth.as_ref().and_then(|a| a.hub_token.clone())
             .unwrap_or_else(|| std::env::var("HEADLESS_MCP_TOKEN").unwrap_or_default());
