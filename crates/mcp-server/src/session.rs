@@ -42,6 +42,9 @@ pub struct McpSession {
     registry: Arc<BackendRegistry>,
     audit: Arc<dyn AuditLogger>,
     initialized: AtomicBool,
+    /// One session that many clients share (the HTTP transport): legacy requests skip the
+    /// `initialize` gate. See [`McpSession::shared`].
+    shared: bool,
     pub(crate) changes: tokio::sync::broadcast::Sender<Change>,
     /// Backend serving each resource URI, from the last `resources/list`.
     resource_owners: Mutex<HashMap<String, String>>,
@@ -53,9 +56,20 @@ impl McpSession {
             registry,
             audit,
             initialized: AtomicBool::new(false),
+            shared: false,
             changes: tokio::sync::broadcast::channel(64).0,
             resource_owners: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// A session that every client of one listener shares, as the HTTP transport uses it.
+    ///
+    /// Legacy requests do not need `initialize` first. The `initialized` flag belongs to the
+    /// process, not to a client: after a restart it is false for every client, so a client that
+    /// never sends `initialize` got "session is not initialized" on each call until some other
+    /// client happened to initialize.
+    pub fn shared(registry: Arc<BackendRegistry>, audit: Arc<dyn AuditLogger>) -> Self {
+        Self { shared: true, ..Self::new(registry, audit) }
     }
 
     /// Tell `subscriptions/listen` streams that the tool list changed
@@ -189,7 +203,7 @@ impl McpSession {
 
     /// Legacy requests need `initialize` first; modern requests are stateless.
     pub(crate) fn require_initialized(&self, ctx: &RequestCtx) -> Result<(), JsonRpcError> {
-        if ctx.is_modern() || self.initialized.load(Ordering::SeqCst) {
+        if self.shared || ctx.is_modern() || self.initialized.load(Ordering::SeqCst) {
             Ok(())
         } else {
             Err(JsonRpcError::invalid_request(
@@ -545,6 +559,16 @@ mod tests {
         let r = ok(&session, request(3, "tools/list", None)).await;
         assert!(r["tools"].as_array().unwrap().is_empty());
         let e = err(&session, request(4, "nonexistent/method", None)).await;
+        assert_eq!(e.code, JsonRpcError::METHOD_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_shared_session_serves_legacy_requests_with_no_initialize() {
+        // The HTTP transport: after a restart, a client that never sends `initialize` still works.
+        let session = McpSession::shared(Arc::new(BackendRegistry::new()), Arc::new(TracingAuditLogger));
+        let r = ok(&session, request(1, "tools/list", None)).await;
+        assert!(r["tools"].as_array().unwrap().is_empty());
+        let e = err(&session, request(2, "nonexistent/method", None)).await;
         assert_eq!(e.code, JsonRpcError::METHOD_NOT_FOUND);
     }
 
